@@ -1,0 +1,43 @@
+{
+  "name": "@zcc-ext/caveman",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Compress piped command output and measure local Project usage.",
+  "engines": {
+    "node": ">=22.19",
+    "zcc": ">=2.8.1",
+    "zccPluginSdk": ">=0.2.0"
+  },
+  "scripts": {
+    "build": "zcc plugin build .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:host": "node scripts/test-host.mjs"
+  },
+  "zcc": {
+    "name": "Caveman",
+    "description": "Filter noisy tests, logs, search results and diffs. Recover omitted lines and track local usage by Project.",
+    "branding": {
+      "icon": "Gauge"
+    },
+    "server": "./server.mjs",
+    "app": "./app.js",
+    "toolPolicy": false,
+    "sandbox": {
+      "net": false
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/grebmann1/zcc-plugin-caveman.git"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.3",
+    "@types/react": "19.3.0",
+    "typescript": "7.0.2",
+    "vitest": "4.1.12"
+  },
+  "packageManager": "pnpm@11.25.0"
+}
