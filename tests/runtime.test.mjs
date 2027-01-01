@@ -16,7 +16,7 @@ it('ships matching app and server artifacts without runtime dependencies', () =>
   }
 });
 
-it('runs the shipped server with local storage and isolates Compact by Project', async () => {
+it.each(['auto', 'compact'])('isolates the shipped %s worker by Project and reports recovery overhead', async mode => {
   const db = new DatabaseSync(':memory:');
   const methods = new Map();
   let configure, run, dispose;
@@ -40,15 +40,24 @@ it('runs the shipped server with local storage and isolates Compact by Project',
         originPluginId: null, originKind: null, parentThreadId: null },
     });
     expect(start('one')).toBeUndefined();
-    await action({ op: 'mode', projectId: 'one', mode: 'compact' });
-    expect(start('one').instructions).toContain('--zcc-stdin');
+    const selected = JSON.parse((await run(['mode', mode], { projectId: 'one' })).stdout);
+    expect(selected.mode).toBe(mode);
+    if (mode === 'auto') expect(start('one')).toBeUndefined();
+    else expect(start('one').instructions).toContain('--zcc-stdin');
     expect(start('two')).toBeUndefined();
     const input = 'PASS repeated test\n'.repeat(2000) + 'FAIL important test\n';
-    const args = ['compact', 'tests', '--zcc-stdin=gzip:' + gzipSync(input).toString('base64')];
+    const args = [mode, 'tests', '--zcc-stdin=gzip:' + gzipSync(input).toString('base64')];
     const result = await run(args, { projectId: 'one' });
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toContain('FAIL important test');
     expect(result.stdout.length).toBeLessThan(input.length);
+    const ref = result.stdout.match(/show ([a-f0-9-]+)/)[1];
+    const stats = async () => (await action({ op: 'stats', projectId: 'one' })).compression;
+    const before = await stats();
+    expect(before.netBytesSaved).toBe(Buffer.byteLength(input) - Buffer.byteLength(result.stdout));
+    const line = await run(['show', ref, '--lines', '2001-2001'], { projectId: 'one' });
+    expect(line.stdout).toBe('FAIL important test\n');
+    expect((await stats()).netBytesSaved).toBe(before.netBytesSaved - Buffer.byteLength(line.stdout));
     expect((await run(args, { projectId: 'two' })).exitCode).toBe(1);
     await action({ op: 'mode', projectId: 'one', mode: 'off' });
     expect((await run(args, { projectId: 'one' })).exitCode).toBe(1);

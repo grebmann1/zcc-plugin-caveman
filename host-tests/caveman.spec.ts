@@ -63,13 +63,36 @@ test('Caveman installs off and persists the Project mode in built Electron', asy
   await expect(win.getByText(/Reported tool bytes/)).toContainText('0 of 0 observed calls');
   await expect(win.getByRole('button', { name: 'Clear history' })).toBeDisabled();
   await expect(win.getByRole('region', { name: 'Tool activity' })).toHaveCount(0);
-  for (const mode of ['Compact', 'Off']) {
+  for (const mode of ['Compact', 'Auto', 'Off']) {
     await picker.click();
     await win.getByRole('option', { name: mode, exact: true }).click();
     await expect(picker).toContainText(mode);
     await win.getByRole('button', { name: 'Refresh', exact: true }).click();
     await expect(picker).toBeEnabled();
     await expect(picker).toContainText(mode);
+    if (mode === 'Auto') {
+      await expect(win.getByText(/No added Codex instructions/)).toBeVisible();
+      const preview = win.getByLabel('Output preview');
+      await expect(preview).not.toContainText('PASS parser-54.test.ts');
+      await win.getByRole('button', { name: 'Try short sample' }).click();
+      await expect(preview).toContainText('PASS parser-54.test.ts');
+      await expect(win.getByText(/below 8 KiB/)).toBeVisible();
+      const small = 'PASS small\n'.repeat(110);
+      const unchanged = JSON.parse(await run(['compact', 'tests', '--zcc-stdin'], small));
+      expect(unchanged).toMatchObject({ compacted: false, text: small, reference: null });
+      const big = 'PASS repeat\n'.repeat(800) + 'FAIL line 801\n';
+      const result = JSON.parse(await run(['auto', 'tests', '--zcc-stdin'], big));
+      expect(result).toMatchObject({ compacted: true, omittedDiagnostics: 0 });
+      expect(result.text).toContain('FAIL line 801');
+      const initial = JSON.parse(await run(['stats'])).compression;
+      expect(initial.netBytesSaved).toBeGreaterThan(0);
+      expect(JSON.parse(await run(['show', result.reference])).text).toBe(big);
+      const after = JSON.parse(await run(['stats'])).compression;
+      expect(after.netBytesSaved).toBe(initial.netBytesSaved - after.recoveredBytes);
+      expect(after.netBytesSaved).toBeLessThan(0);
+      await win.getByRole('button', { name: 'Refresh', exact: true }).click();
+      await expect(win.getByText(/extra bytes after recovery/)).toBeVisible();
+    }
     if (mode === 'Compact') {
       const preview = win.getByLabel('Output preview');
       await expect(preview).toContainText('FAIL session.test.ts:42');

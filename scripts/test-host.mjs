@@ -19,10 +19,12 @@ try {
   const files = readdirSync(join(source, 'host-tests')).filter(name =>
     electron ? name.endsWith('.spec.ts') || name === 'install.ts' : /\.test\.tsx?$/.test(name));
   for (const name of files) cpSync(join(source, 'host-tests', name), join(stage, name));
+  // The staged manifest is under plugins/* and could be discovered as a
+  // workspace package by pnpm. Run the already installed Vitest directly.
   const args = electron
     ? ['test:e2e', '--', ...files.filter(f => f.endsWith('.spec.ts')).map(f => relative(host, join(stage, f)))]
-    : ['exec', 'vitest', 'run', relative(host, stage)];
-  const result = spawnSync('pnpm', args, { cwd: host, stdio: 'inherit', windowsHide: true });
+    : [join(host, 'node_modules/vitest/vitest.mjs'), 'run', relative(host, stage)];
+  const result = spawnSync(electron ? 'pnpm' : process.execPath, args, { cwd: host, stdio: 'inherit', windowsHide: true });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 } finally {

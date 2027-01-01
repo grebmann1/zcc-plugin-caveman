@@ -52,7 +52,10 @@ it('loads the built worker, scopes real session instructions, reads persisted us
     await plugins.install('path:' + pluginRoot, { enable: true });
     const status = () => plugins.callRpc('caveman', 'project', { op: 'stats', projectId });
     expect(await status()).toMatchObject({ mode: 'off' });
-    expect((await pack(create())).instructions ?? '').not.toContain(rules.concise);
+    const baseline = await pack(create());
+    expect(baseline.instructions ?? '').not.toContain(rules.concise);
+    expect(await plugins.runCliCommand('caveman', ['mode', 'auto'], { projectId })).toMatchObject({ exitCode: 0 });
+    expect((await pack(create())).instructions).toEqual(baseline.instructions);
     expect(await plugins.runCliCommand('caveman', ['on'], { projectId })).toMatchObject({ exitCode: 0 });
     expect((await pack(create('hidden'))).instructions ?? '').not.toContain(rules.concise);
     const threadId = create();

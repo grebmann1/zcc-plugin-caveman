@@ -1,11 +1,20 @@
 import type { CompressionStats } from './model.js';
 import { randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
-import { byteSize, compact, inputLimit, isFormat } from './compact.js';
+import { autoCompact, autoWorthwhile, byteSize, compact, formatSummary, inputLimit, isFormat } from './compact.js';
 
 const prefix = '--zcc-stdin=gzip:';
 const lifetime = 10 * 60_000;
 const pageSize = 16000;
+// The CLI adds a final LF to nonempty unterminated streams. Include it in
+// the byte ledger and reject oversize output before any state is committed.
+const streamBytes = (text: string) => byteSize(text) + Number(text.length > 0 && !text.endsWith('\n'));
+function outputBytes(stdout: string, stderr = '') {
+  const size = streamBytes(stdout) + streamBytes(stderr);
+  if (size > 1024 * 1024) throw Error('Plugin output exceeds 1 MiB. Narrow the input or use plain text.');
+  return size;
+}
+
 type Scope = { projectId: string; threadId?: string; hostId?: string };
 type Entry = Scope & { source: string; expires: number };
 
@@ -51,13 +60,20 @@ function lineRange(source: string, range: string) {
 }
 
 export function createPipe() {
-  const usage = new Map<string, CompressionStats>();
-  const stats = (id: string): CompressionStats => ({
-    ...(usage.get(id) ?? { calls: 0, compacted: 0, inputBytes: 0, outputBytes: 0, recoveredBytes: 0 }),
-  });
+  const usage = new Map<string, Omit<CompressionStats, 'netBytesSaved'>>();
+  const counts = (id: string) =>
+    usage.get(id) ?? { calls: 0, compacted: 0, inputBytes: 0, outputBytes: 0, recoveredBytes: 0 };
+  function stats(id: string): CompressionStats {
+    const current = counts(id);
+    return {
+      ...current,
+      netBytesSaved: current.inputBytes - current.outputBytes - current.recoveredBytes,
+    };
+  }
   function record(id: string, inputBytes: number, outputBytes: number, compacted: boolean) {
-    const current = stats(id);
-    if (!usage.has(id) && usage.size >= 512) usage.delete(usage.keys().next().value!);
+    const current = counts(id);
+    // A recovery must always have the matching input in its accounting window.
+    if (!usage.has(id) && usage.size >= 512) clear(usage.keys().next().value!);
     usage.set(id, {
       ...current,
       calls: current.calls + 1,
@@ -100,46 +116,44 @@ export function createPipe() {
         throw Error('Original unavailable in this scope or expired.');
       const result = arg === '--lines' ? lineRange(row.source, argv[3]) : page(row.source, Number(arg ?? 0));
       const stdout = json ? JSON.stringify(result) + '\n' : result.text;
+      const stderr = result.next !== null && !json
+        ? 'Next: zcc caveman show ' + value + ' ' + result.next + '\n'
+        : '';
+      const size = outputBytes(stdout, stderr);
       const totals = usage.get(scope.projectId);
-      if (totals) totals.recoveredBytes += byteSize(stdout);
-      return {
-        exitCode: 0,
-        stdout,
-        ...(result.next !== null && !json
-          ? { stderr: 'Next: zcc caveman show ' + value + ' ' + result.next + '\n' }
-          : {}),
-      };
+      if (totals) totals.recoveredBytes += size;
+      return { exitCode: 0, stdout, ...(stderr ? { stderr } : {}) };
     }
-    if (argv.length !== 3 || !isFormat(value)) throw Error('Use compact tests|logs|search|diff --zcc-stdin.');
+    if ((verb !== 'auto' && verb !== 'compact') || argv.length !== 3 || !isFormat(value))
+      throw Error('Use auto or compact with tests|logs|search|diff --zcc-stdin.');
     const source = decode(arg);
-    const result = compact(value, source);
-    if (!result.compacted) {
-      const stdout = json ? JSON.stringify({ ...result, reference: null }) + '\n' : source;
-      record(scope.projectId, result.originalBytes, byteSize(stdout), false);
+    const result = verb === 'auto' ? autoCompact(value, source) : compact(value, source);
+    const passthrough = () => {
+      const stdout = json
+        ? JSON.stringify({
+            text: source,
+            originalBytes: result.originalBytes,
+            originalLines: result.originalLines,
+            omittedLines: 0,
+            clippedLines: 0,
+            omittedDiagnostics: 0,
+            compacted: false,
+            reference: null,
+          }) + '\n'
+        : source;
+      record(scope.projectId, result.originalBytes, outputBytes(stdout), false);
       return { exitCode: 0, stdout };
-    }
+    };
+    if (!result.compacted) return passthrough();
     const reference = randomUUID();
     const expires = Date.now() + lifetime;
-    const warnings = [
-      result.omittedDiagnostics ? result.omittedDiagnostics + ' priority lines omitted' : '',
-      result.clippedLines ? result.clippedLines + ' clipped' : '',
-    ].filter(Boolean);
-    const message =
-      '[' +
-      value +
-      ' · ' +
-      result.omittedLines +
-      '/' +
-      result.originalLines +
-      ' lines omitted' +
-      (warnings.length ? ' · ' + warnings.join(' · ') : '') +
-      ']\n' +
-      result.text +
-      '\nOriginal (up to 10 min): zcc caveman show ' +
-      reference +
-      '\n';
-    const stdout = json ? JSON.stringify({ ...result, reference, expires }) + '\n' : message;
-    record(scope.projectId, result.originalBytes, byteSize(stdout), true);
+    const stdout = json
+      ? JSON.stringify({ ...result, reference, expires }) + '\n'
+      : formatSummary(value, result, reference);
+    // JSON escaping can erase savings even when the plain-text preview fits.
+    const size = outputBytes(stdout);
+    if (verb === 'auto' && !autoWorthwhile(result.originalBytes, size)) return passthrough();
+    record(scope.projectId, result.originalBytes, size, true);
     if (originals.size >= 16) originals.delete(originals.keys().next().value!);
     originals.set(reference, { ...scope, source, expires });
     return { exitCode: 0, stdout };

@@ -1,9 +1,9 @@
 {
   "name": "@zcc-ext/caveman",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "Compress piped command output and measure local Project usage.",
+  "description": "Shorten noisy command output and track net bytes after recovery.",
   "engines": {
     "node": ">=22.19",
     "zcc": ">=2.8.1",
@@ -17,7 +17,7 @@
   },
   "zcc": {
     "name": "Caveman",
-    "description": "Filter noisy tests, logs, search results and diffs. Recover omitted lines and track local usage by Project.",
+    "description": "Filter piped tests, logs, searches and diffs. Auto keeps short results intact and tracks net bytes after recovery.",
     "branding": {
       "icon": "Gauge"
     },

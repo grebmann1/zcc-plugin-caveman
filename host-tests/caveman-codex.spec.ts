@@ -160,7 +160,10 @@ test('Caveman stays Project scoped and accounts for cumulative Codex usage over 
   expect(await action(other)).toMatchObject({ mode: 'off', measured: 0 });
   await action(current, 'concise');
   await start(current);
+  await action(current, 'auto');
+  await start(current);
+  await expect.poll(() => action(current), { timeout: 15000 }).toMatchObject({ mode: 'auto', measured: 3 });
   await action(current, 'off');
   await start(current);
-  expect(modes()).toEqual(['off', 'off', 'compact', 'off', 'concise', 'off']);
+  expect(modes()).toEqual(['off', 'off', 'compact', 'off', 'concise', 'off', 'off']);
 });

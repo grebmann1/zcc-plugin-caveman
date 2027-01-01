@@ -36,6 +36,11 @@ type Session = {
   revision: number;
 };
 
+// Auto tracks the same thread lifecycle without adding any model instructions.
+function instructionsFor(mode: ActiveMode) {
+  return mode === 'auto' ? undefined : { instructions: rules[mode] };
+}
+
 function observe(counts: ToolCounts, event: ToolSettledEvent) {
   counts.tools++;
   if (event.state === 'cancelled') counts.cancelled++;
@@ -122,7 +127,9 @@ export default function plugin(zcc: ZccPluginApi) {
     if (typeof projectId !== 'string' || !projectId || !project)
       throw new Error('Select a registered Project.');
     if (op === 'mode' && mode) {
+      const previous = preference(projectId);
       db.prepare('INSERT OR REPLACE INTO preferences(project,mode) VALUES (?,?)').run(projectId, mode);
+      if (mode !== previous) pipe.clear(projectId);
     } else if (op === 'purge') {
       if (
         typeof token !== 'string' ||
@@ -131,7 +138,7 @@ export default function plugin(zcc: ZccPluginApi) {
         throw new Error('Approval required.');
       db.prepare('DELETE FROM samples WHERE project=?').run(projectId);
     } else if (op !== 'stats') throw new Error('Invalid operation or mode.');
-    if (op === 'purge' || (op === 'mode' && mode !== 'compact')) pipe.clear(projectId);
+    if (op === 'purge') pipe.clear(projectId);
     if (op === 'purge' || (op === 'mode' && mode === 'off')) {
       for (const [id, s] of live) if (s.project === projectId) live.delete(id);
     }
@@ -141,8 +148,8 @@ export default function plugin(zcc: ZccPluginApi) {
     (await zcc.sdk.projects.list()).map(({ id, name }) => ({ id, name })),
   );
   zcc.rpc.method('project', action);
-  const help = 'zcc caveman status|stats|on|off|mode concise|compact [--project ID] [--json]';
-  const pipeUsage = 'zcc caveman compact tests|logs|search|diff --zcc-stdin';
+  const help = 'zcc caveman status|stats|on|off|mode auto|concise|compact [--project ID] [--json]';
+  const pipeUsage = 'zcc caveman <auto|compact> <tests|logs|search|diff> [--project ID] --zcc-stdin';
   zcc.cli.register({
     name: 'caveman',
     summary: 'Reduce noisy output and inspect usage.',
@@ -151,6 +158,11 @@ export default function plugin(zcc: ZccPluginApi) {
         name: 'status',
         summary: 'Project controls',
         usage: help,
+      },
+      {
+        name: 'auto',
+        summary: 'Filter large piped output',
+        usage: 'zcc caveman auto <tests|logs|search|diff> --zcc-stdin',
       },
     ],
     async run(args, ctx) {
@@ -161,7 +173,10 @@ export default function plugin(zcc: ZccPluginApi) {
             stdout:
               help +
               '\nOn selects Compact for new Codex threads. Off stops collection.\n' +
+              'Auto only filters piped results of at least 8 KiB with at least 20% savings. No prompt changes.\n' +
               pipeUsage +
+              '\nExample: set -o pipefail; pnpm test 2>&1 | zcc caveman auto tests --zcc-stdin' +
+              '\nStats report input minus output and all recovery bytes, including repeated reads.' +
               '\nzcc caveman show ID [offset | --lines FIRST-LAST] [--json]\nUse pipefail. Do not pipe secrets.\n',
           };
         const argv = args.filter((a) => a !== '--json');
@@ -169,10 +184,14 @@ export default function plugin(zcc: ZccPluginApi) {
         const projectId = at < 0 ? ctx.projectId : argv.splice(at, 2)[1];
         if (ctx.threadId && projectId !== ctx.projectId) throw new Error('Use the current Project.');
         const [verb = 'status', value] = argv;
-        if (verb === 'compact' || verb === 'show') {
+        if (verb === 'auto' || verb === 'compact' || verb === 'show') {
           if (!projectId || !(await zcc.sdk.projects.list()).some((p) => p.id === projectId))
             throw Error('Select a registered Project.');
           const thread = ctx.threadId ? await zcc.sdk.threads.get({ threadId: ctx.threadId }) : null;
+          const selected = preference(projectId);
+          if (selected !== 'compact' && selected !== 'auto')
+            throw Error('Enable Auto or Compact for this Project first.');
+          const session = ctx.threadId ? live.get(ctx.threadId) : undefined;
           if (
             ctx.threadId &&
             (!thread ||
@@ -180,10 +199,13 @@ export default function plugin(zcc: ZccPluginApi) {
               thread.projectId !== projectId ||
               record(thread).archivedAt != null ||
               thread.deletedAt != null ||
-              live.get(ctx.threadId)?.mode !== 'compact')
+              session?.project !== projectId ||
+              session.mode !== selected)
           )
-            throw Error('Start a new Compact thread in this Project.');
-          if (preference(projectId) !== 'compact') throw Error('Enable Compact for this Project first.');
+            throw Error('Start a new thread in the selected Caveman mode for this Project.');
+          // Existing Project scripts can keep their compact pipes. Auto is a
+          // ceiling on reduction, even when an older script asks for Compact.
+          if (selected === 'auto' && verb === 'compact') argv[0] = 'auto';
           return pipe.run(
             { projectId, threadId: ctx.threadId, hostId: thread?.hostId },
             argv,
@@ -218,7 +240,7 @@ export default function plugin(zcc: ZccPluginApi) {
     const id = ctx.thread!.id,
       project = ctx.thread!.projectId;
     const existing = live.get(id);
-    if (existing) return existing.project === project ? { instructions: rules[existing.mode] } : undefined;
+    if (existing) return existing.project === project ? instructionsFor(existing.mode) : undefined;
     const mode = preference(project);
     if (mode === 'off') return;
     if (live.size >= 512) {
@@ -238,7 +260,7 @@ export default function plugin(zcc: ZccPluginApi) {
       invalid: false,
       revision: 0,
     });
-    return { instructions: rules[mode] };
+    return instructionsFor(mode);
   });
 
   function toolValues(s: Session) {

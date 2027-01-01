@@ -3,7 +3,7 @@ import type { ZccPluginApi } from '@zana-ai/zcc-plugin-sdk/server';
 type PluginAgentConfigureContext = Parameters<Parameters<ZccPluginApi['agents']['configure']>[0]>[0];
 type PluginSdkThreadEventRow = Awaited<ReturnType<ZccPluginApi['sdk']['threads']['events']['list']>>[number];
 
-export const modes = ['off', 'concise', 'compact'] as const;
+export const modes = ['off', 'auto', 'concise', 'compact'] as const;
 export type Mode = (typeof modes)[number];
 export type ActiveMode = Exclude<Mode, 'off'>;
 export const isMode = (value: unknown): value is Mode => modes.some((mode) => mode === value);
@@ -12,7 +12,7 @@ export function normalizeMode(value: unknown): Mode | undefined {
   if (value === 'light' || value === 'balanced') return 'concise';
   return isMode(value) ? value : undefined;
 }
-export const rulesVersion = 2;
+export const rulesVersion = 3;
 export const rules = {
   concise: 'Answer concisely.',
   compact:
@@ -87,6 +87,7 @@ export type CompressionStats = {
   inputBytes: number;
   outputBytes: number;
   recoveredBytes: number;
+  netBytesSaved: number;
 };
 export type Summary = ToolCounts & {
   compression: CompressionStats;

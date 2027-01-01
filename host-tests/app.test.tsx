@@ -129,3 +129,28 @@ it('previews every reducer locally, shows exact source and never sends pasted ou
   expect(screen.getByLabelText('Output preview').textContent).toContain('return true');
   expect(calls).toHaveBeenCalledTimes(2);
 });
+
+it('explains Auto eligibility and includes the cost of recovering results', async () => {
+  state.rpc.call.mockResolvedValueOnce(projects).mockResolvedValueOnce({
+    ...data,
+    mode: 'auto',
+    compression: { calls: 2, compacted: 1, inputBytes: 10000, outputBytes: 1500, recoveredBytes: 9000, netBytesSaved: -500 },
+  });
+  render(<CavemanPanel />);
+  const preview = await screen.findByLabelText('Output preview');
+  expect(screen.getByText(/500 extra bytes after recovery/)).toBeTruthy();
+  expect(screen.getByText(/No added Codex instructions/)).toBeTruthy();
+  expect(screen.getByText(/zcc caveman auto tests/)).toBeTruthy();
+  expect(preview.textContent).not.toContain('parser-54');
+  fireEvent.click(screen.getByText('Try short sample'));
+  expect(screen.getByText(/below 8 KiB/)).toBeTruthy();
+  expect(preview.textContent).toContain('parser-54');
+  fireEvent.click(screen.getByText('Try long sample'));
+  fireEvent.click(screen.getByText('Paste text'));
+  const input = screen.getByLabelText('Text to preview');
+  const unique = Array.from({ length: 1000 }, (_, i) => 'ERROR number ' + i).join('\n');
+  fireEvent.change(input, { target: { value: unique } });
+  expect(screen.getByText(/lose context or save less/)).toBeTruthy();
+  expect(preview.textContent).toBe(unique);
+  expect(state.rpc.call).toHaveBeenCalledTimes(2);
+});

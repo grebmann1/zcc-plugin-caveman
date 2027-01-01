@@ -6,6 +6,7 @@ import { isMode, modes, toolLabels, purgeBinding, type Mode, type Project, type 
 
 const descriptions = {
   off: 'No new instructions or measurements. Previous records remain until cleared or expired.',
+  auto: 'No added Codex instructions. Auto shortens piped output only when it is at least 8 KiB and saves at least 20%. Unpiped commands are unchanged.',
   concise: 'Answer concisely. No output filtering.',
   compact: 'Answer concisely and ask the agent to pipe noisy output through the filter.',
 };
@@ -124,13 +125,13 @@ export function CavemanPanel() {
               </div>
               <p aria-live="polite">{descriptions[data.mode]}</p>
               <small style={muted}>
-                Open threads keep their instructions. When enabled, Caveman saves local token counts and tool
+                Changing modes clears temporary originals and pipe counters. Start a new thread after switching. Enabled modes save local token counts and tool
                 statistics. History contains no prompts or tool text.
               </small>
             </div>
-            {data.mode === 'compact' && (
+            {(data.mode === 'compact' || data.mode === 'auto') && (
               <div style={card}>
-                <CompressionPreview key={selected} stats={data.compression} />
+                <CompressionPreview key={selected + data.mode} mode={data.mode} stats={data.compression} />
               </div>
             )}
             <div style={card}>

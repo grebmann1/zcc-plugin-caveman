@@ -338,6 +338,7 @@ it('keeps the installed CLI catalog compact even with behavior disabled', async 
     { pluginId: 'caveman', name: cli.name, summary: cli.summary, commands: cli.commands ?? [] },
   ]);
   const overhead = snippet.length - renderPluginCommandsSkill([]).length;
+  expect(snippet).toContain('zcc caveman auto <tests|logs|search|diff> --zcc-stdin');
   expect(overhead).toBeGreaterThan(0);
   expect(overhead).toBeLessThan(400);
   expect(snippet).not.toContain(rules.concise);
@@ -389,3 +390,41 @@ it('downgrades saved pilot modes without silently opting a Project into piping',
     expect(configure(ctx)).toEqual({ instructions: 'Answer concisely.' });
   }
 });
+
+it.each([['source', plugin], ['compiled', compiled]])(
+  'Auto in the %s worker keeps prompts unchanged, scopes pipes and resets recovery on mode change',
+  async (_, activate) => {
+    const { h, configure, mode, stats, emit } = setup(activate);
+    const run = (argv: string[]) => h.runCli(argv, { threadId: 't', projectId: 'p' });
+    const framed = (text: string) => '--zcc-stdin=gzip:' + gzipSync(text).toString('base64');
+    const pack = () =>
+      resolvePluginSessionTools([{ pluginId: 'caveman', tools: [], configurers: h.agentConfigurers }], ctx);
+    const baseline = (await pack()).instructions;
+    expect((await run(['--help'])).stdout).toContain('8 KiB');
+    expect(JSON.parse((await run(['mode', 'auto'])).stdout).mode).toBe('auto');
+    expect((await run(['auto', 'logs', framed('test')])).exitCode).toBe(1);
+    expect((await pack()).instructions).toEqual(baseline);
+    expect(configure(ctx)).toBeUndefined();
+    expect((await run(['auto', 'logs', '--project', 'q', framed('no')])).exitCode).toBe(1);
+    const short = 'PASS small\n'.repeat(70);
+    expect((await run(['compact', 'tests', framed(short)])).stdout).toBe(short);
+    const original = 'PASS repeated test\n'.repeat(500) + 'FAIL worker\n';
+    const result = await run(['auto', 'tests', framed(original)]);
+    const id = result.stdout.match(/show ([a-f0-9-]+)/)![1];
+    expect(result.stdout).toContain('FAIL worker');
+    await emit();
+    expect(await stats()).toMatchObject({ mode: 'auto', measured: 1, compression: { calls: 2, compacted: 1 } });
+    expect(await stats('q')).toMatchObject({ mode: 'off', measured: 0, compression: { calls: 0 } });
+    await mode('auto');
+    expect((await run(['show', id])).stdout).toBe(original);
+    expect((await stats()).compression.netBytesSaved).toBe(-Buffer.byteLength(result.stdout));
+    await mode('compact');
+    expect((await run(['show', id])).exitCode).toBe(1);
+    expect((await run(['compact', 'tests', framed(original)])).exitCode).toBe(1);
+    await mode('auto');
+    expect((await run(['show', id])).exitCode).toBe(1);
+    expect((await stats()).compression.netBytesSaved).toBe(0);
+    await mode('off');
+    expect((await run(['auto', 'tests', framed(original)])).exitCode).toBe(1);
+  },
+);
